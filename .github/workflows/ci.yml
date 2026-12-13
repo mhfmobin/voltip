@@ -534,7 +534,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Linux desktop packages; the build script checks the deb's dependencies and headless runtime.
+  # Linux x64 package build; build-linux-x64.sh checks the deb dependencies and packaged runtime.
   linux-deb:
     name: linux-x64 · Debian package
     needs: [changes]
