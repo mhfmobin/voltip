@@ -449,6 +449,14 @@ class ContinuousIntegration(unittest.TestCase):
         self.assertNotIn("autorelease", body)
         self.assertNotIn("candidate-status", self.jobs["ci-success"])
 
+    def test_linux_debian_package_is_built_and_uploaded_in_ci(self) -> None:
+        body = self.jobs["linux-deb"]
+        self.assertIn("if: needs.changes.outputs.code == 'true'", body)
+        self.assertIn('VOLTIP_ALLOW_NO_BUILTIN_ENGINES: "1"', body)
+        self.assertIn("run: make linux-x64", body)
+        self.assertIn("name: voltip-linux-deb", body)
+        self.assertIn("path: dist/linux-x64/*.deb", body)
+
     def test_regression_ci_success_needs_every_job_but_the_advisory_ones(self) -> None:
         # v0.0.5 (2026-09-28): the candidate's gate commit 06334e6 had `macos-x64` red in main's CI
         # run 36461609860 while `CI Success` was green, because `macos` was not one of its needs, and

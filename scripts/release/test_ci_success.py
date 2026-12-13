@@ -21,6 +21,7 @@ JOBS = [
     "verify-web",
     "windows-cross",
     "windows-native",
+    "linux-deb",
     "hooks-windows",
     "smoke-desktop",
     "macos",

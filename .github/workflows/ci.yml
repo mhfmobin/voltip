@@ -1,9 +1,9 @@
 # Voltip continuous integration on GitHub-hosted runners.
 #
 # The gates live in the repository (Makefile, scripts/verify-all.sh): CI installs the toolchain and
-# runs `make verify` (its rust and web halves in two parallel jobs), `make windows-x64`,
-# `make smoke-desktop` / `make smoke-wayland` and the headless native run, so a shell and CI run
-# the same thing and the verify logs bind every result to the exact commit.
+# runs `make verify` (its rust and web halves in two parallel jobs), `make windows-x64` and
+# `make linux-x64`, `make smoke-desktop` / `make smoke-wayland` and the headless native run, so a
+# shell and CI run the same thing and the verify logs bind every result to the exact commit.
 #
 # Speed (measured 2026-09-28): the Rust tests run once, under coverage; Cargo caches are saved only
 # from main (a pull request's cache is visible to that pull request alone, and the repository's
@@ -531,6 +531,95 @@ jobs:
         with:
           name: voltip-windows-x64
           path: dist/windows-x64
+          if-no-files-found: error
+          retention-days: 7
+
+  # Linux x64 package build; build-linux-x64.sh checks the deb dependencies and packaged runtime.
+  linux-deb:
+    name: linux-x64 · Debian package
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      VOLTIP_ALLOW_NO_BUILTIN_ENGINES: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free disk space (only when short)
+        run: .github/scripts/free-disk-space.sh 40
+
+      - name: Linux system dependencies (Tauri bundler, Vulkan, RPM and AppImage checks)
+        run: |
+          set -euo pipefail
+          .github/scripts/apt-install.sh \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libdbus-1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libasound2-dev libssl-dev \
+            libx11-dev libxtst-dev libxcb1-dev patchelf pkg-config file xdg-utils binutils cmake \
+            libvulkan1 rpm rpm2cpio cpio squashfs-tools
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustup show
+          rustc --version && cargo --version
+
+      - name: Tauri CLI (`cargo tauri`, pinned tarball + SHA-256)
+        run: .github/scripts/install-cargo-tauri.sh
+
+      - name: cargo-about (prebuilt, pinned)
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: cargo-about@${{ env.CARGO_ABOUT_VERSION }}
+
+      - name: Cache Cargo registry and target/
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-linux-deb
+          cache-on-failure: true
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Re-run sherpa-onnx-sys's build script
+        run: .github/scripts/forget-sherpa-onnx-build.sh
+
+      - name: sherpa-onnx runtime archive (pinned SHA-256, retried)
+        run: .github/scripts/fetch-sherpa-onnx-archives.sh "$RUNNER_TEMP/sherpa-onnx-archives" host
+
+      - name: pnpm (packageManager in package.json)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: package.json
+
+      - name: Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_MAJOR }}
+          cache: pnpm
+
+      - name: Install web dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Cache the Vulkan SDK and runtime downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/voltip-vulkan/*.tar.xz
+            ~/.cache/voltip-vulkan/*.zip
+          key: vulkan-downloads-${{ hashFiles('scripts/lib/vulkan-sdk.sh') }}
+
+      - name: make linux-x64 (deb build and package checks)
+        run: make linux-x64
+
+      - name: Upload the Debian package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voltip-linux-deb
+          path: dist/linux-x64/*.deb
           if-no-files-found: error
           retention-days: 7
 
@@ -1737,7 +1826,7 @@ jobs:
   # or cancellation, fails.
   ci-success:
     name: CI Success
-    needs: [changes, verify-rust, verify-web, windows-cross, windows-native, hooks-windows, smoke-desktop, android, android-device, macos]
+    needs: [changes, verify-rust, verify-web, windows-cross, windows-native, linux-deb, hooks-windows, smoke-desktop, android, android-device, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
